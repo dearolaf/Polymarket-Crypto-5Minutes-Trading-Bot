@@ -11,7 +11,7 @@ Automated **UP/DOWN** bot for [Polymarket](https://polymarket.com) **5-minute cr
 
 **Supported assets:** **BTC · ETH · SOL · XRP · DOGE · HYPE · BNB** — run one coin or many at once. Coinbase spot, 5m candles, and CLOB book signals **per asset**. Set `TRADING_ASSET=eth` or `TRADING_ASSETS=btc,eth,sol` in `.env`, or pick markets in the dashboard (**Setup → Trading**). **Practice first**, then go live.
 
-This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanced predictor, 15m · 1h bots, Limit Signal / Limit scalp, charts)? See **[Premium Version](https://polymarkettool-272623624738.us-central1.run.app/premium)**.
+This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanced predictor, 15m · 1h bots, Limit Signal / Limit scalp, charts)? See **[Premium Version](https://keygenerator-272623624738.us-central1.run.app/premium)**.
 
 ### What's new in v6.0.0
 
@@ -26,7 +26,7 @@ This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanc
 - **Setup → Trading** — auto-redeem toggle alongside stake, markets, and predictor on/off
 
 **Still Free vs Premium**
-- Advanced predictor gates, Limit Signal / Limit scalp, Performance charts, log downloads, Firebase login, and neon console remain in the [Premium edition](https://polymarkettool-272623624738.us-central1.run.app/premium)
+- Advanced predictor gates, Limit Signal / Limit scalp, Performance charts, log downloads, Firebase login, and neon console remain in the [Premium edition](https://keygenerator-272623624738.us-central1.run.app/premium)
 
 ---
 
@@ -75,7 +75,7 @@ This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanc
 
 **Predictor — free vs Premium:** Both use the same data sources (spot, 5m bars, order book). The **free** build runs the **standard** lightweight predictor with straightforward defaults. **Premium** ships **advanced predictor logic** — more layers before a trade is allowed (skip weak/choppy setups, require agreement across signals, stricter alignment with trend and the live 5m bar, and finer tuning in the dashboard). Fewer trades, higher bar for entries.
 
-**Get Premium:** **[Premium Version](https://polymarkettool-272623624738.us-central1.run.app/premium)** — advanced predictor, 5m + **15m** + **1h** bots, Limit Signal / Limit scalp, full dashboard, priority support.  
+**Get Premium:** **[Premium Version](https://keygenerator-272623624738.us-central1.run.app/premium)** — advanced predictor, 5m + **15m** + **1h** bots, Limit Signal / Limit scalp, full dashboard, priority support.  
 After purchase: use the **Premium edition** repo/build (`BOT_PLAN=premium` in `.env`).
 
 ---
@@ -126,7 +126,7 @@ See `.env.example` for the full list.
 | | |
 |---|---|
 | Telegram channel | [@Signal5MinOfficial](https://t.me/Signal5MinOfficial) — setup, updates & tips |
-| Premium (5m · 15m · 1h) | [polymarkettool/premium](https://polymarkettool-272623624738.us-central1.run.app/premium) |
+| Premium (5m · 15m · 1h) | [Signal 5-Min Premium](https://keygenerator-272623624738.us-central1.run.app/premium) |
 | API keys | [Generate Keys](https://keygenerator-272623624738.us-central1.run.app) |
 | Bug reports | [GitHub Issues](https://github.com/dearolaf/Polymarket-Crypto-5Minutes-Trading-Bot/issues) |
 
