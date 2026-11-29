@@ -39,7 +39,7 @@ This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanc
 | Run | **Setup** → keys & markets → **Control** → **Start practice** | same |
 
 - **Practice** = simulation · **Test mode** = faster scoring · **Live** = real USDC
-- Keys: **[Generate Keys](https://polymarkettool-272623624738.us-central1.run.app/)**
+- Keys: **[Generate Keys](https://keygenerator-272623624738.us-central1.run.app)**
 - Start with **$1** stake and one market; add assets in **Setup → Trading** when ready
 
 ### Dashboard pages
@@ -127,7 +127,7 @@ See `.env.example` for the full list.
 |---|---|
 | Telegram channel | [@Signal5MinOfficial](https://t.me/Signal5MinOfficial) — setup, updates & tips |
 | Premium (5m · 15m · 1h) | [polymarkettool/premium](https://polymarkettool-272623624738.us-central1.run.app/premium) |
-| API keys | [Generate Keys](https://polymarkettool-272623624738.us-central1.run.app/) |
+| API keys | [Generate Keys](https://keygenerator-272623624738.us-central1.run.app) |
 | Bug reports | [GitHub Issues](https://github.com/dearolaf/Polymarket-Crypto-5Minutes-Trading-Bot/issues) |
 
 ---
