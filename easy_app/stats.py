@@ -19,6 +19,12 @@ _RESULT_RE = re.compile(
     r"\s*Result\s*:\s*(?P<result>\w+)",
     re.IGNORECASE,
 )
+_ASSET_RE = re.compile(r"\basset=(?P<asset>[a-z0-9]+)\s*\|", re.IGNORECASE)
+_RATE_RE = re.compile(r"Rate\s*:\s*([0-9]*\.?[0-9]+)", re.IGNORECASE)
+_IF_WIN_RE = re.compile(r"If win\s*:\s*\$([0-9]*\.?[0-9]+)", re.IGNORECASE)
+_GET_RE = re.compile(r"Get\s*:\s*\$([0-9]*\.?[0-9]+)", re.IGNORECASE)
+_PNL_RE = re.compile(r"P&L\s*:\s*([+-]?[0-9]*\.?[0-9]+)", re.IGNORECASE)
+_OUTCOME_RE = re.compile(r"Outcome\s*:\s*(WIN|LOSS)", re.IGNORECASE)
 
 
 @dataclass
@@ -29,6 +35,12 @@ class TradeRecord:
     stake: str
     result: str
     won: Optional[bool] = None
+    asset: str = ""
+    outcome_label: str = ""
+    order_rate: Optional[float] = None
+    if_win_usd: Optional[float] = None
+    get_usd: Optional[float] = None
+    pnl_usd: Optional[float] = None
 
     @property
     def is_scored(self) -> bool:
@@ -52,6 +64,81 @@ class PerformanceStats:
     trades: List[TradeRecord] = field(default_factory=list)
     chart_labels: List[str] = field(default_factory=list)
     chart_cumulative_wins: List[int] = field(default_factory=list)
+    pnl_usd: float = 0.0
+    priced_trades: int = 0
+
+
+def _stake_amount(rec: TradeRecord) -> Optional[float]:
+    raw = (rec.stake or "").replace("$", "").replace(",", "").strip()
+    if not raw or raw == "—":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _pnl_from_rate(rec: TradeRecord) -> Optional[float]:
+    """Settled dollars from the fill rate: win pays stake/rate, loss costs the stake."""
+    if not rec.is_scored or rec.won is None:
+        return None
+    stake = _stake_amount(rec)
+    if stake is None:
+        return None
+    if rec.won:
+        if rec.get_usd is not None:
+            return rec.get_usd - stake
+        if rec.order_rate and 0 < rec.order_rate < 1:
+            return stake / rec.order_rate - stake
+        return None
+    if rec.order_rate or rec.get_usd is not None:
+        return -stake
+    return None
+
+
+def _fmt_pnl(rec: TradeRecord) -> str:
+    if rec.pnl_usd is not None:
+        return f"{rec.pnl_usd:+.2f}"
+    if rec.if_win_usd is not None and not rec.is_scored:
+        return f"win {rec.if_win_usd:.2f}"
+    return "—"
+
+
+def _enrich_from_line(rec: TradeRecord, line: str) -> None:
+    am = _ASSET_RE.search(line)
+    if am:
+        rec.asset = am.group("asset").lower()
+    om = _OUTCOME_RE.search(line)
+    if om:
+        rec.outcome_label = om.group(1).upper()
+    elif rec.is_scored and rec.won is not None:
+        rec.outcome_label = "WIN" if rec.won else "LOSS"
+    rm = _RATE_RE.search(line)
+    if rm:
+        try:
+            rec.order_rate = float(rm.group(1))
+        except ValueError:
+            pass
+    iw = _IF_WIN_RE.search(line)
+    if iw:
+        try:
+            rec.if_win_usd = float(iw.group(1))
+        except ValueError:
+            pass
+    gm = _GET_RE.search(line)
+    if gm:
+        try:
+            rec.get_usd = float(gm.group(1))
+        except ValueError:
+            pass
+    pm = _PNL_RE.search(line)
+    if pm:
+        try:
+            rec.pnl_usd = float(pm.group(1))
+        except ValueError:
+            pass
+    if rec.pnl_usd is None:
+        rec.pnl_usd = _pnl_from_rate(rec)
 
 
 def parse_log_line(line: str) -> Optional[TradeRecord]:
@@ -71,6 +158,7 @@ def parse_log_line(line: str) -> Optional[TradeRecord]:
         actual = result.upper()
         if actual in ("UP", "DOWN"):
             rec.won = order == actual
+    _enrich_from_line(rec, line)
     return rec
 
 
@@ -92,15 +180,30 @@ def compute_stats(
     if trades is None:
         trades = load_trades()
 
-    scored = [t for t in trades if t.is_scored]
+    decided_rows = [t for t in trades if t.is_scored and t.won is not None]
     stats = PerformanceStats(trades=trades)
 
+    # Submit lines stay "Result : pending" after a separate result line is written.
+    scored_keys = {
+        (t.slug_ts, t.order.upper(), (t.asset or "").lower()) for t in decided_rows
+    }
+    flat_keys = {
+        (t.slug_ts, t.order.upper(), (t.asset or "").lower())
+        for t in trades
+        if t.phase == "result" and t.result.upper() == "FLAT"
+    }
+    pending_keys: set[tuple] = set()
     for t in trades:
-        if t.phase == "submit" and t.result.lower() == "pending":
-            stats.pending += 1
+        if t.phase != "submit" or t.result.lower() != "pending":
+            continue
+        key = (t.slug_ts, t.order.upper(), (t.asset or "").lower())
+        if key in scored_keys or key in flat_keys or key in pending_keys:
+            continue
+        pending_keys.add(key)
+    stats.pending = len(pending_keys)
 
-    stats.total_scored = len(scored)
-    for t in scored:
+    stats.total_scored = len(decided_rows)
+    for t in decided_rows:
         if t.won:
             stats.wins += 1
         else:
@@ -113,19 +216,20 @@ def compute_stats(
             stats.down_orders += 1
             if t.won:
                 stats.down_wins += 1
+        if t.pnl_usd is not None:
+            stats.pnl_usd += float(t.pnl_usd)
+            stats.priced_trades += 1
 
     decided = stats.wins + stats.losses
     if decided > 0:
         stats.win_rate = round(100.0 * stats.wins / decided, 1)
 
-    recent = scored[-last_n:] if last_n else scored
-    stats.recent_results = [
-        "W" if t.won else "L" for t in recent
-    ]
+    recent = decided_rows[-last_n:] if last_n else decided_rows
+    stats.recent_results = ["W" if t.won else "L" for t in recent]
 
     streak = 0
     streak_type = "none"
-    for t in reversed(scored):
+    for t in reversed(decided_rows):
         if not t.won and streak == 0 and streak_type == "none":
             streak_type = "loss"
             streak = 1
@@ -144,7 +248,7 @@ def compute_stats(
     stats.streak_type = streak_type
 
     cumulative = 0
-    for i, t in enumerate(scored):
+    for i, t in enumerate(decided_rows):
         if t.won:
             cumulative += 1
         stats.chart_labels.append(str(i + 1))
@@ -176,8 +280,10 @@ def trades_to_table(trades: List[TradeRecord], limit: int = 50) -> List[Dict[str
     rows: List[Dict[str, Any]] = []
     for t in reversed(trades[-limit:]):
         outcome = "—"
-        if t.is_scored:
+        if t.is_scored and t.won is not None:
             outcome = "Win" if t.won else "Loss"
+        elif t.is_scored and t.result.upper() == "FLAT":
+            outcome = "Flat"
         elif t.result.lower() == "pending":
             outcome = "Pending"
         rows.append(
@@ -188,6 +294,8 @@ def trades_to_table(trades: List[TradeRecord], limit: int = 50) -> List[Dict[str
                 "Stake": t.stake,
                 "Result": t.result.upper() if t.result else "—",
                 "Outcome": outcome,
+                "Rate": f"{t.order_rate:.4f}" if t.order_rate is not None else "—",
+                "P&L": _fmt_pnl(t),
             }
         )
     return rows

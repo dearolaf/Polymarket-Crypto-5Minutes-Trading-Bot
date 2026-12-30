@@ -46,7 +46,7 @@ ADVANCED_DEFAULTS: Dict[str, str] = {
 
 # Default stake when .env is missing or has an outdated huge value.
 DEFAULT_STAKE_USD = "1.0"
-APP_VERSION = "6.0.0"
+APP_VERSION = "6.1.0"
 GITHUB_REPO_URL = "https://github.com/dearolaf/Polymarket-Crypto-5Minutes-Trading-Bot"
 GENERATE_KEYS_URL = "https://keygenerator-272623624738.us-central1.run.app"
 PREMIUM_URL = "https://keygenerator-272623624738.us-central1.run.app/premium"

@@ -201,17 +201,23 @@ def render_dashboard() -> None:
     )
     render_asset_pills(assets)
 
-    c1, c2, c3, c4, c5 = st.columns(5)
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
     c1.metric("Win rate", f"{stats.win_rate}%")
     c2.metric("Wins", stats.wins)
     c3.metric("Losses", stats.losses)
-    c4.metric("Pending", stats.pending)
+    pnl_label = "—" if stats.priced_trades == 0 else f"${stats.pnl_usd:+.2f}"
+    c4.metric(
+        "P&L",
+        pnl_label,
+        help="Win pays stake ÷ share price. Loss costs the stake. A $1 win at 62¢ is +$0.61, not +$1.",
+    )
+    c5.metric("Pending", stats.pending)
     streak_label = "—"
     if stats.streak_type == "win":
         streak_label = f"{stats.current_streak}W"
     elif stats.streak_type == "loss":
         streak_label = f"{stats.current_streak}L"
-    c5.metric("Streak", streak_label)
+    c6.metric("Streak", streak_label)
 
     r1, r2, r3 = st.columns(3)
     with r1:
@@ -252,7 +258,7 @@ def render_performance() -> None:
 
     render_hero(
         "Performance Analytics",
-        "Win rate and direction breakdown from log.txt."
+        "Win rate, direction breakdown, and settled P&L from log.txt."
         + (" Charts unlock on Premium." if not premium else " Charts, streaks, and full history."),
     )
 
@@ -262,13 +268,19 @@ def render_performance() -> None:
             st.caption("Charts and downloadable history remain Premium — basic stats are free.")
         return
 
-    m1, m2, m3, m4 = st.columns(4)
+    m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("Total scored", stats.total_scored)
     m2.metric("Win rate", f"{stats.win_rate}%")
     up_wr = round(100 * stats.up_wins / stats.up_orders, 1) if stats.up_orders else 0
     down_wr = round(100 * stats.down_wins / stats.down_orders, 1) if stats.down_orders else 0
     m3.metric("UP win rate", f"{up_wr}%", help=f"{stats.up_wins}/{stats.up_orders} UP orders won")
     m4.metric("DOWN win rate", f"{down_wr}%", help=f"{stats.down_wins}/{stats.down_orders} DOWN orders won")
+    pnl_label = "—" if stats.priced_trades == 0 else f"${stats.pnl_usd:+.2f}"
+    m5.metric(
+        "P&L",
+        pnl_label,
+        help="Settled from the share price. Older log lines without a rate are left out of this total.",
+    )
 
     streak_label = "—"
     if stats.streak_type == "win":
@@ -688,12 +700,12 @@ def render_help() -> None:
         3. **Setup → Trading** — pick markets (BTC / ETH / SOL / …), keep stake at **$1**, enable predictor
         4. **Setup → API keys** — paste keys from **[Generate Keys]({GENERATE_KEYS_URL})** → Save
         5. **Control** → **Start practice** (simulation, no real money)
-        6. **Performance** → basic win rate & result sequence (charts are Premium)
+        6. **Performance** → win rate, settled P&L, and result sequence (charts are Premium)
         7. When ready → **Start live** (real USDC on Polymarket)
 
         ### Plans
 
-        - **Free (v{APP_VERSION})** — multi-asset 5m bot, standard predictor, basic Performance, log viewer, $1 default stake
+        - **Free (v{APP_VERSION})** — multi-asset 5m bot, standard predictor, settled P&L, log viewer, $1 default stake
         - **Premium** — advanced predictor gates, Limit Signal / Limit scalp, charts, advanced settings, log downloads, Firebase login, priority support
 
         **Get Premium:** [Premium Version]({PREMIUM_URL})

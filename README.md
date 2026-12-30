@@ -1,9 +1,9 @@
 # Polymarket Crypto 5-Minute Trading Bot
 
-> **v6.0.0 Free** — **UP/DOWN** bot for [Polymarket](https://polymarket.com) **5-minute crypto** markets — **BTC · ETH · SOL · XRP · DOGE · HYPE · BNB** (`{asset}-updown-5m-*`). Standard predictor, practice/live dashboard, multi-asset mode, safer $1 defaults.
+> **v6.1.0 Free** — **UP/DOWN** bot for [Polymarket](https://polymarket.com) **5-minute crypto** markets — **BTC · ETH · SOL · XRP · DOGE · HYPE · BNB** (`{asset}-updown-5m-*`). Standard predictor, practice/live dashboard, multi-asset mode, safer $1 defaults, settled P&L from the share price.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![v6.0.0](https://img.shields.io/badge/release-v6.0.0-green.svg)](#whats-new-in-v600)
+[![v6.1.0](https://img.shields.io/badge/release-v6.1.0-green.svg)](#whats-new-in-v610)
 [![Free](https://img.shields.io/badge/edition-Free-cyan.svg)](#free-vs-premium)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -13,17 +13,14 @@ Automated **UP/DOWN** bot for [Polymarket](https://polymarket.com) **5-minute cr
 
 This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanced predictor, 15m · 1h bots, Limit Signal / Limit scalp, charts)? See **[Premium Version](https://keygenerator-272623624738.us-central1.run.app/premium)**.
 
-### What's new in v6.0.0
+### What's new in v6.1.0
 
-**Defaults & safety**
-- Base stake **$1** and martingale max **$16** in `.env.example` (replaces the old $1000 / $16000 example)
-- Stake input clamped in Setup so huge legacy `.env` values cannot break the form
-
-**Dashboard**
-- Crypto branding, `v6.0.0` chip, active market pills (BTC · ETH · SOL · …)
-- **Basic Performance (free)** — win rate, UP/DOWN rates, streak, and result sequence (charts stay Premium)
-- **Logs refresh** — file size / last-updated meta, clearer empty states, **runner.log** tab
-- **Setup → Trading** — auto-redeem toggle alongside stake, markets, and predictor on/off
+**Settled P&L**
+- A win pays **stake ÷ share price**, not another full stake. Example: $1 at **62¢** returns **$1.61** (**+$0.61**).
+- A loss costs the stake. Dashboard, Performance, and `log.txt` show Rate, Get, and P&L.
+- Practice mode prices the paper bet from the live order book so the same math applies before live trading.
+- Live fills replace the quoted rate when the fill matches the order. Older log lines without a rate stay out of the P&L total.
+- Flat rounds are not counted as losses. Submit rows that already have a result are not left as pending.
 
 **Still Free vs Premium**
 - Advanced predictor gates, Limit Signal / Limit scalp, Performance charts, log downloads, Firebase login, and neon console remain in the [Premium edition](https://keygenerator-272623624738.us-central1.run.app/premium)
@@ -46,8 +43,8 @@ This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanc
 
 | Page | Free |
 |------|------|
-| **Dashboard** | Win rate, streak, pending, recent signals, active markets |
-| **Performance** | Metrics + result sequence (charts are Premium) |
+| **Dashboard** | Win rate, settled P&L, streak, pending, recent signals, active markets |
+| **Performance** | Metrics, settled P&L, result sequence (charts are Premium) |
 | **Control** | Start/stop practice, test mode, live |
 | **Setup** | API keys · markets · stake · predictor · auto-redeem |
 | **Logs** | View `log.txt` · `orders.log` · `runner.log` |
@@ -67,7 +64,7 @@ This is the **Free** public build (`BOT_PLAN=free`). Looking for Premium (advanc
 | **Limit Signal** (manual GTC) | — | ✓ |
 | **Limit scalp** (cheap-side auto) | — | ✓ |
 | Dashboard, practice/live | ✓ | ✓ |
-| Performance analytics | Basic metrics + result sequence | Full charts + history |
+| Performance analytics | Basic metrics, settled P&L, result sequence | Full charts + history |
 | Advanced settings (predictor, timing, martingale) | Stake, markets, auto-redeem | Full advanced tab |
 | Log viewer (summary / orders / runner) | ✓ | ✓ |
 | Log downloads | — | ✓ |

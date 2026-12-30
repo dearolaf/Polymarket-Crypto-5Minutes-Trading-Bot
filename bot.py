@@ -398,6 +398,48 @@ _order_summary_lock = threading.Lock()
 _order_summary_logged: set[tuple[str, int, str]] = set()
 
 
+def polymarket_payout(
+    cost_usd: float,
+    rate: float,
+    shares: Optional[float] = None,
+) -> Optional[dict]:
+    """
+    Dollars a Polymarket buy returns.
+
+    ``rate`` is the price paid per share (0–1). A winning share redeems for $1.
+    Spending ``cost_usd`` at ``rate`` buys ``cost_usd / rate`` shares, so a win
+    returns that many dollars. A loss returns $0. Treating a win as +stake is
+    only correct at 50¢.
+    """
+    try:
+        rate_f = float(rate)
+        cost_f = float(cost_usd)
+    except (TypeError, ValueError):
+        return None
+    if rate_f <= 0 or rate_f >= 1 or cost_f < 0:
+        return None
+    if shares is None:
+        shares_f = cost_f / rate_f
+        spent = cost_f
+    else:
+        try:
+            shares_f = float(shares)
+        except (TypeError, ValueError):
+            return None
+        if shares_f <= 0:
+            return None
+        spent = shares_f * rate_f
+    get_if_win = shares_f * 1.0
+    return {
+        "rate": rate_f,
+        "shares": shares_f,
+        "cost": spent,
+        "get_if_win": get_if_win,
+        "pnl_if_win": get_if_win - spent,
+        "pnl_if_loss": -spent,
+    }
+
+
 def append_predictor_order_summary_line(
     trade_key: tuple,
     order_side: str,
@@ -407,6 +449,10 @@ def append_predictor_order_summary_line(
     phase: str = "result",
     model_signal: Optional[str] = None,
     round_idx: Optional[int] = None,
+    order_rate: Optional[float] = None,
+    if_win_usd: Optional[float] = None,
+    get_usd: Optional[float] = None,
+    pnl_usd: Optional[float] = None,
 ) -> None:
     """
     Append one compact line to the predictor summary log (``log.txt`` by default).
@@ -427,8 +473,8 @@ def append_predictor_order_summary_line(
 
     Examples::
 
-        slug_start_ts=1747143300 | phase=submit | Time: 2026-05-12 10:55~2026-05-12 11:00 UTC | Order : DOWN | $1 | Result : pending
-        slug_start_ts=1747143300 | phase=result | Time: 2026-05-12 10:55~2026-05-12 11:00 UTC | Order : DOWN | $1 | Result : UP
+        slug_start_ts=1747143300 | phase=submit | Time: 2026-05-12 10:55~2026-05-12 11:00 UTC | Order : DOWN | $1 | Result : pending | Rate : 0.6200 | If win : $1.61
+        slug_start_ts=1747143300 | phase=result | Time: 2026-05-12 10:55~2026-05-12 11:00 UTC | Order : DOWN | $1 | Result : UP | Outcome : LOSS | Rate : 0.6200 | Get : $0.00 | P&L : -1.00
 
     ``slug_start_ts`` is the Polymarket 5m interval start (Unix, UTC); keep it first so ``sort`` restores chronological order.
     """
@@ -464,10 +510,34 @@ def append_predictor_order_summary_line(
     ms = (model_signal or "").strip().upper()
     model_part = f" | Model : {ms}" if ms in ("UP", "DOWN") else ""
     round_part = f" | round={int(round_idx)}" if round_idx is not None else ""
+    outcome_part = ""
+    if ph == "result" and os_ in ("UP", "DOWN") and rd in ("UP", "DOWN"):
+        outcome_part = f" | Outcome : {'WIN' if os_ == rd else 'LOSS'}"
+    payout_part = ""
+    if order_rate is not None:
+        try:
+            payout_part += f" | Rate : {float(order_rate):.4f}"
+        except (TypeError, ValueError):
+            pass
+    if if_win_usd is not None:
+        try:
+            payout_part += f" | If win : ${float(if_win_usd):.2f}"
+        except (TypeError, ValueError):
+            pass
+    if get_usd is not None:
+        try:
+            payout_part += f" | Get : ${float(get_usd):.2f}"
+        except (TypeError, ValueError):
+            pass
+    if pnl_usd is not None:
+        try:
+            payout_part += f" | P&L : {float(pnl_usd):+.2f}"
+        except (TypeError, ValueError):
+            pass
     asset_part = f"asset={asset_id} | " if MULTI_ASSET_MODE else ""
     line = (
         f"{asset_part}slug_start_ts={market_ts} | phase={ph} | Time: {time_s}{round_part}{model_part} | "
-        f"Order : {os_} | {stake_str} | Result : {rd}\n"
+        f"Order : {os_} | {stake_str} | Result : {rd}{outcome_part}{payout_part}\n"
     )
     fp = Path(path)
     fp.parent.mkdir(parents=True, exist_ok=True)
@@ -491,7 +561,7 @@ def append_predictor_order_summary_line(
 BTC_SLUG_HOURS_AHEAD_DEFAULT = 6.0
 BTC_SLUG_COUNT_CAP_DEFAULT = 96   # ~8h of 5m slots + prior interval; keeps URL under typical nginx limits
 
-BOT_VERSION = "6.0.0"
+BOT_VERSION = "6.1.0"
 
 # ---------------------------------------------------------------------------
 # Lightweight predictor mode (Coinbase-based), for next 5m direction.
@@ -957,6 +1027,8 @@ class IntegratedBTCStrategy(Strategy):
         }
         self._stake_usd: Decimal = MARTINGALE_BASE_USD
         self._predictor_last_bet_by_asset: Dict[str, Dict[str, Any]] = {}
+        self._order_quotes: Dict[str, dict] = {}
+        self._last_order_quote: Optional[dict] = None
         self._predictor_next_target_round_by_asset: Dict[str, int] = {}
         self._predictor_earliest_next_order_slug_ts_by_asset: Dict[str, int] = {}
         self._martingale_max_loss_stopped: bool = False
@@ -2200,6 +2272,214 @@ class IntegratedBTCStrategy(Strategy):
             order_logger.debug(f"Predictor token lookup failed for {slug}: {e}")
             return None
 
+    @staticmethod
+    def _clob_token_id_from_instrument(instrument_id) -> Optional[str]:
+        raw = str(instrument_id or "")
+        without_suffix = raw.split(".")[0] if "." in raw else raw
+        if "-" in without_suffix:
+            return without_suffix.split("-")[-1]
+        return without_suffix or None
+
+    async def _fetch_clob_best_ask(self, token_id: str) -> Optional[float]:
+        import httpx
+
+        if not token_id:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(
+                    "https://clob.polymarket.com/book",
+                    params={"token_id": token_id},
+                )
+                if resp.status_code != 200:
+                    return None
+                asks = resp.json().get("asks") or []
+            prices = []
+            for level in asks:
+                try:
+                    prices.append(float(level["price"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if not prices:
+                return None
+            ask = min(prices)
+            if 0.01 <= ask <= 0.99:
+                return ask
+        except Exception as e:
+            order_logger.debug(f"CLOB best ask fetch failed: {e}")
+        return None
+
+    async def _lookup_best_ask(self, instrument_id, fallback_price: float):
+        """Best ask and where it came from: cache, book, or fallback."""
+        try:
+            quote = self.cache.quote_tick(instrument_id)
+            if quote and quote.ask_price is not None:
+                ask = float(quote.ask_price)
+                if 0.01 <= ask <= 0.99:
+                    return ask, "cache"
+        except Exception as e:
+            order_logger.debug(f"Quote cache unavailable: {e}")
+
+        token_id = self._clob_token_id_from_instrument(instrument_id)
+        book_ask = await self._fetch_clob_best_ask(token_id) if token_id else None
+        if book_ask is not None:
+            return book_ask, "book"
+
+        try:
+            fb = float(fallback_price)
+        except (TypeError, ValueError):
+            fb = 0.55
+        if fb < 0.01 or fb > 0.99:
+            fb = 0.55
+        return fb, "fallback"
+
+    async def _build_buy_quote(self, instrument_id, stake_usd: float) -> Optional[dict]:
+        if not instrument_id:
+            return None
+        ask, source = await self._lookup_best_ask(instrument_id, 0.55)
+        price_precision = 2
+        try:
+            instrument = self.cache.instrument(instrument_id)
+            if instrument:
+                price_precision = int(getattr(instrument, "price_precision", 2) or 2)
+        except Exception:
+            pass
+        rate = round(min(0.99, max(0.01, ask)), price_precision)
+        payout = polymarket_payout(float(stake_usd), rate)
+        if not payout:
+            return None
+        payout["intended_cost"] = payout["cost"]
+        payout["estimated"] = source == "fallback"
+        payout["kind"] = "market"
+        payout["rate_source"] = source
+        return payout
+
+    async def _quote_sim_buy(
+        self,
+        bet_outcome: str,
+        stake: Decimal,
+        order_market: Optional[dict],
+        slug_ts: int,
+        asset_id: str,
+    ) -> Optional[dict]:
+        """Price a practice buy from the live book so paper P&L matches settlement."""
+        instrument_id = None
+        token_id = None
+        if order_market:
+            if bet_outcome == "UP":
+                instrument_id = order_market.get("yes_instrument_id")
+                token_id = order_market.get("yes_token_id")
+            else:
+                instrument_id = order_market.get("no_instrument_id")
+        if instrument_id:
+            quote = await self._build_buy_quote(instrument_id, float(stake))
+            if quote and not quote.get("estimated"):
+                return quote
+        if not token_id and slug_ts > 0:
+            token_id = await self._predictor_token_for_side(slug_ts, asset_id, bet_outcome)
+        ask = await self._fetch_clob_best_ask(token_id) if token_id else None
+        source = "book"
+        if ask is None:
+            ask = 0.55
+            source = "fallback"
+        payout = polymarket_payout(float(stake), round(min(0.99, max(0.01, ask)), 2))
+        if not payout:
+            return None
+        payout["intended_cost"] = payout["cost"]
+        payout["estimated"] = source == "fallback"
+        payout["kind"] = "practice"
+        payout["rate_source"] = source
+        return payout
+
+    async def _predictor_token_for_side(
+        self, slug_start_ts: int, asset_id: str, side: str
+    ) -> Optional[str]:
+        import httpx
+        import json as _json
+
+        slug = self._slug_for_asset_ts(asset_id, slug_start_ts)
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(
+                    "https://gamma-api.polymarket.com/markets",
+                    params={"slug": slug},
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            if not data:
+                return None
+            raw = data[0].get("clobTokenIds")
+            if not raw:
+                return None
+            tokens = _json.loads(raw) if isinstance(raw, str) else raw
+            if not tokens:
+                return None
+            idx = 0 if (side or "").upper() == "UP" else 1
+            if idx >= len(tokens):
+                return None
+            return str(tokens[idx])
+        except Exception as e:
+            order_logger.debug(f"Predictor token lookup failed for {slug}: {e}")
+            return None
+
+    def _refine_quote_from_fill(self, quote: dict, px: float, qty: float) -> None:
+        """Replace the quoted rate with the fill when the fill size matches the order."""
+        try:
+            px_f = float(px)
+            qty_f = float(qty)
+        except (TypeError, ValueError):
+            return
+        if qty_f <= 0 or px_f <= 0 or px_f >= 1:
+            return
+        quote["fill_shares"] = float(quote.get("fill_shares") or 0) + qty_f
+        quote["fill_cost"] = float(quote.get("fill_cost") or 0) + px_f * qty_f
+        intended = float(quote.get("intended_cost") or 0)
+        fill_shares = float(quote["fill_shares"])
+        fill_cost = float(quote["fill_cost"])
+        if fill_shares <= 0:
+            return
+        if intended > 0 and 0.5 <= (fill_cost / intended) <= 1.25:
+            payout = polymarket_payout(fill_cost, fill_cost / fill_shares, shares=fill_shares)
+        elif intended > 0:
+            payout = polymarket_payout(intended, px_f)
+        else:
+            payout = polymarket_payout(fill_cost, px_f, shares=fill_shares)
+        if not payout:
+            return
+        quote.update(payout)
+        quote["from_fill"] = True
+        quote["estimated"] = False
+
+    @staticmethod
+    def _payout_log_kwargs(quote: Optional[dict], won: Optional[bool] = None) -> dict:
+        if not quote or quote.get("rate") is None:
+            return {}
+        if won is None:
+            return {
+                "order_rate": float(quote["rate"]),
+                "if_win_usd": float(quote["get_if_win"]),
+            }
+        get_usd = float(quote["get_if_win"]) if won else 0.0
+        pnl = float(quote["pnl_if_win"]) if won else float(quote["pnl_if_loss"])
+        return {
+            "order_rate": float(quote["rate"]),
+            "get_usd": get_usd,
+            "pnl_usd": pnl,
+        }
+
+    def _log_order_payout(self, quote: Optional[dict]) -> None:
+        if not quote:
+            order_logger.info("  Rate: unknown — payout not calculated")
+            return
+        note = " (estimated, order book unavailable)" if quote.get("estimated") else ""
+        order_logger.info(
+            f"  Rate: {float(quote['rate']):.4f}{note} | "
+            f"Shares: {float(quote['shares']):.4f} | "
+            f"If WIN get ${float(quote['get_if_win']):.2f} "
+            f"(P&L {float(quote['pnl_if_win']):+.2f}) | "
+            f"If LOSS get $0.00 (P&L {float(quote['pnl_if_loss']):+.2f})"
+        )
+
     async def _predictor_fetch_clob_imbalance(self, yes_token_id: str) -> Optional[float]:
         """
         Polymarket YES order book skew: (bid_usd - ask_usd) / total.
@@ -2397,20 +2677,27 @@ class IntegratedBTCStrategy(Strategy):
                 )
 
             placed_ok = False
+            order_quote = None
             if is_simulation:
                 logger.warning(
                     "Predictor: SIMULATION — logging to log.txt only (no CLOB submit). "
                     "Use `--live` for real orders."
                 )
                 placed_ok = True
+                order_quote = await self._quote_sim_buy(
+                    bet_outcome, stake, order_market, slug_ts, asset_id
+                )
+                self._log_order_payout(order_quote)
             else:
                 os.environ["MARKET_BUY_USD"] = f"{float(stake):.2f}"
                 fused = self._synthetic_fused_for_trend(
                     Decimal("0.61") if direction == "long" else Decimal("0.39")
                 )
+                self._last_order_quote = None
                 placed_ok = await self._place_real_order(
                     fused, stake, Decimal("0.50"), direction, order_market=order_market
                 )
+                order_quote = self._last_order_quote if placed_ok else None
 
             if not placed_ok:
                 return
@@ -2455,6 +2742,7 @@ class IntegratedBTCStrategy(Strategy):
                 phase="submit",
                 model_signal=signal,
                 round_idx=round_idx,
+                **self._payout_log_kwargs(order_quote),
             )
 
             self._predictor_store_pending_bet(
@@ -2469,6 +2757,7 @@ class IntegratedBTCStrategy(Strategy):
                     "ts": datetime.now(timezone.utc),
                     "yes_token_id": yes_token or self._yes_token_id,
                     "asset_id": asset_id,
+                    "order_quote": order_quote,
                 },
             )
         except Exception as e:
@@ -2742,6 +3031,7 @@ class IntegratedBTCStrategy(Strategy):
                 realized,
                 model_signal=str(model_sig) if model_sig else None,
                 round_idx=bet_round,
+                **self._payout_log_kwargs(pred.get("order_quote")),
             )
             order_logger.info(
                 f"Predictor ({asset_id}) martingale eval: FLAT interval — stake unchanged "
@@ -2767,6 +3057,7 @@ class IntegratedBTCStrategy(Strategy):
             realized,
             model_signal=str(model_sig) if model_sig else None,
             round_idx=bet_round,
+            **self._payout_log_kwargs(pred.get("order_quote"), won=won),
         )
 
         order_logger.info("=" * 80)
@@ -2793,9 +3084,17 @@ class IntegratedBTCStrategy(Strategy):
             )
         elif entry is not None:
             order_logger.info(f"  Spot at order submit: ${float(entry):,.2f}")
+        order_quote = pred.get("order_quote")
+        payout_note = ""
+        if order_quote:
+            got = float(order_quote["get_if_win"]) if won else 0.0
+            pnl = float(order_quote["pnl_if_win"]) if won else float(order_quote["pnl_if_loss"])
+            payout_note = (
+                f" | Rate {float(order_quote['rate']):.4f} | Got ${got:.2f} | P&L {pnl:+.2f}"
+            )
         order_logger.info(
             f"  Outcome: {'WIN' if won else 'LOSS'} | Stake was: ${float(prev_stake):.2f} | "
-            f"Next submit stake: ${float(next_stake):.2f}"
+            f"Next submit stake: ${float(next_stake):.2f}{payout_note}"
         )
         order_logger.info("=" * 80)
 
@@ -3253,6 +3552,8 @@ class IntegratedBTCStrategy(Strategy):
 
             trade_price = float(current_price)
             max_usd_amount = float(position_size)
+            self._last_order_quote = None
+            order_quote = await self._build_buy_quote(trade_instrument_id, max_usd_amount)
             # Make sure the patched market-order spend matches the requested size.
             os.environ["MARKET_BUY_USD"] = f"{max_usd_amount:.2f}"
 
@@ -3283,6 +3584,11 @@ class IntegratedBTCStrategy(Strategy):
 
             self.submit_order(order)
 
+            if order_quote:
+                order_quote["client_order_id"] = unique_id
+                self._order_quotes[unique_id] = order_quote
+                self._last_order_quote = order_quote
+
             order_logger.info(f"REAL ORDER SUBMITTED!")
             order_logger.info(f"  Order ID: {unique_id}")
             order_logger.info(f"  Direction: {trade_label}")
@@ -3290,6 +3596,7 @@ class IntegratedBTCStrategy(Strategy):
             order_logger.info(f"  Token Quantity: {token_qty:.6f}")
             order_logger.info(f"  Estimated Cost: ~${max_usd_amount:.2f}")
             order_logger.info(f"  Price: ${trade_price:.4f}")
+            self._log_order_payout(order_quote)
             order_logger.info("=" * 80)
 
             self._track_order_event("placed")
@@ -3410,6 +3717,12 @@ class IntegratedBTCStrategy(Strategy):
         order_logger.info(f"  Order: {event.client_order_id}")
         order_logger.info(f"  Fill Price: ${float(event.last_px):.4f}")
         order_logger.info(f"  Quantity: {float(event.last_qty):.6f}")
+        oid = str(getattr(event, "client_order_id", "") or "")
+        quote = self._order_quotes.get(oid)
+        if quote:
+            self._refine_quote_from_fill(quote, float(event.last_px), float(event.last_qty))
+            self._last_order_quote = quote
+            self._log_order_payout(quote)
         order_logger.info("=" * 80)
         self._track_order_event("filled")
 
